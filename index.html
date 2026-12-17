@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雙北垃圾車即時動態</title>
+<meta name="claude:search" content="查詢臺北市與新北市垃圾車何時到站的地圖網頁。輸入地址或定位後列出附近清運點與預估到站時間，點垃圾車可看整條路線已經過與即將經過的站。">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121212);--ink:light-dark(#141414,#f2f2f2);--sub:light-dark(#5c5c5c,#a8a8a8);--line:light-dark(#e3e3e3,#2c2c2c);--card:light-dark(#f6f6f4,#1c1c1c);--acc:#ffcc00;--acc-ink:#141414;--hot:#e8430c;--ok:#1f8a4c;--past:light-dark(#b9b9b9,#555)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;font-size:16px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--acc);color:var(--acc-ink);padding:12px 16px 14px}
+header h1{margin:0 0 8px;font-size:clamp(22px,4vw,30px);line-height:1.1;font-weight:900}
+header h1 small{font-size:14px;font-weight:500;margin-left:8px}
+.bar{display:flex;flex-wrap:wrap;gap:8px}
+.bar input{flex:1 1 220px;height:44px;border:2px solid var(--acc-ink);border-radius:10px;padding:0 12px;background:#fff;color:#141414}
+.bar button,.bar select{height:44px;border:2px solid var(--acc-ink);border-radius:10px;padding:0 14px;background:var(--acc-ink);color:#fff;cursor:pointer;font-weight:700}
+.bar select{background:#fff;color:#141414;font-weight:500}
+.bar .ghost{background:transparent;color:var(--acc-ink)}
+#status{font-size:13px;margin-top:8px;min-height:20px}
+#saved{display:flex;gap:6px;overflow-x:auto;margin-top:8px;padding-bottom:2px}
+#saved:empty{display:none}
+.chip{flex:none;display:flex;align-items:center;border:2px solid var(--acc-ink);border-radius:99px;background:#fff;color:#141414;overflow:hidden}
+.chip.on{background:var(--acc-ink);color:#fff}
+.chip button{background:none;border:0;color:inherit;cursor:pointer;min-height:38px;font-size:15px}
+.chip .go{padding:0 4px 0 14px;max-width:14em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip .del{padding:0 12px 0 6px;font-size:18px;line-height:1;opacity:.6}
+.savebox{display:flex;gap:8px;margin:0 0 14px}
+.savebox input{flex:1;height:44px;border:2px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);color:var(--ink)}
+.savebox button{height:44px;border:0;border-radius:10px;padding:0 16px;background:var(--acc);color:var(--acc-ink);font-weight:700;cursor:pointer}
+</style>
+<header>
+  <h1>雙北垃圾車動態<small>臺北市・新北市環保局開放資料</small></h1>
+  <form class="bar" id="f">
+    <input id="q" placeholder="輸入地址或清運點，例如：文化路一段" autocomplete="off">
+    <button type="submit">搜尋</button>
+    <button type="button" class="ghost" id="geo">使用目前位置</button>
+    <select id="day" aria-label="查看星期"></select>
+  </form>
+  <div id="saved" aria-label="常用位置"></div>
+  <div id="status">資料載入中…</div>
+</header>
+
+<style>
+body{display:flex;flex-direction:column;height:100vh;height:100dvh}
+header{flex:none}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+@media(min-width:900px){main{grid-template-rows:minmax(0,1fr)}}
+#map{height:40vh;min-height:240px}
+#panel{position:relative;overflow:auto;border-top:1px solid var(--line);padding:14px 16px 40px}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1fr) 420px}#map{height:100%}#panel{border-top:0;border-left:1px solid var(--line)}}
+#panel h2{font-size:20px;line-height:1.2;margin:4px 0 6px}
+#panel .hint{color:var(--sub);font-size:14px;margin:0 0 12px}
+.card{display:block;width:100%;text-align:left;background:var(--card);border:2px solid transparent;border-radius:12px;padding:12px 14px;margin:0 0 10px;color:var(--ink);cursor:pointer}
+.card.sel{border-color:var(--hot)}
+.card .top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.card b{font-size:16px}
+.card .meta{font-size:13px;color:var(--sub)}
+.eta{font-weight:900;font-size:22px;line-height:1;white-space:nowrap}
+.eta small{font-size:13px;font-weight:500}
+.eta.soon{color:var(--hot)}.eta.sched{color:var(--ink)}.eta.sched small{color:var(--sub)}.eta.gone{color:var(--past);font-size:15px}.eta.none{color:var(--sub);font-size:14px;font-weight:500}
+.back{background:none;border:0;color:var(--hot);font-weight:700;padding:8px 0;cursor:pointer;min-height:44px}
+.sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 14px}
+.sum div{background:var(--card);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--sub)}
+.sum b{display:block;font-size:18px;color:var(--ink)}
+ol.route{list-style:none;margin:0;padding:0;position:relative}
+ol.route li{position:relative;padding:6px 0 10px 30px;display:flex;justify-content:space-between;gap:10px}
+ol.route li::before{content:"";position:absolute;left:9px;top:0;bottom:0;width:4px;background:var(--ink)}
+ol.route li.p::before{background:var(--past)}
+ol.route li::after{content:"";position:absolute;left:4px;top:11px;width:14px;height:14px;border-radius:50%;background:var(--bg);border:3px solid var(--ink)}
+ol.route li.p::after{border-color:var(--past);background:var(--past)}
+ol.route li.c.s::after{border-color:var(--ink);background:var(--acc)}
+ol.route li.c::after{border-color:var(--hot);background:var(--hot);width:18px;height:18px;left:2px;top:9px}
+ol.route li.p .n{color:var(--sub)}
+ol.route li.mine .n{font-weight:900;text-decoration:underline 3px var(--acc);text-underline-offset:3px}
+ol.route .n{font-size:15px}
+ol.route .t{font-size:13px;color:var(--sub);white-space:nowrap;text-align:right}
+ol.route .t b{color:var(--ink);font-size:14px}
+ol.route li.c .t b{color:var(--hot)}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:var(--acc);color:var(--acc-ink);font-weight:700;margin-left:6px}
+.truck{background:none;border:0}
+.truck div{width:34px;height:34px;border-radius:50%;background:var(--acc);border:3px solid #141414;display:grid;place-items:center;box-shadow:0 2px 6px #0006}
+.truck.on div{background:var(--hot)}
+.truck.old div{background:#bbb}
+.me{background:none;border:0}
+.me div{width:20px;height:20px;border-radius:50%;background:#1a73e8;border:4px solid #fff;box-shadow:0 0 0 6px #1a73e855}
+.leaflet-container{font:inherit}
+.note{font-size:12px;color:var(--sub);margin-top:18px}
+.city{display:inline-block;font-size:11px;font-weight:700;padding:0 6px;border-radius:4px;border:1px solid var(--sub);color:var(--sub);margin-right:6px;vertical-align:1px}
+</style>
+<main>
+  <div id="map"></div>
+  <section id="panel"></section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+// ===== 設定 =====
+// 路線：讀同一個網站的 data/（GitHub Actions 每天更新）；即時位置：新北市環保局 API
+const NT_CAR = 'https://data.ntpc.gov.tw/api/datasets/28ab4122-60e1-4065-98e5-abccb69aaca6/json';
+// 若有自架 Cloudflare Worker 代理（見 worker/worker.js），填在這裡會優先使用，例如 'https://xxx.workers.dev/?url='
+const MY_PROXY = '';
+const PROXIES = [
+  ...(MY_PROXY ? [{ n: '自架代理', f: u => MY_PROXY + encodeURIComponent(u) }] : []),
+  { n: '直接連線', f: u => u },
+  { n: '代理 allorigins', f: u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u) },
+  { n: '代理 codetabs', f: u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u) }
+];
+const TIMEOUT_MS = 12000;
+const NEAR_M = 500;
+const REFRESH_S = 60;
+const DAYZH = ['日','一','二','三','四','五','六'];
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const toMin = t => { const m = /^(\d{1,2}):?(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+const hhmm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+const dist = (a, b, c, d) => { const R = 6371000, r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; };
+const setStatus = s => $('#status').textContent = s;
+const isToday = () => day === new Date().getDay();
+const norm = s => String(s || '').replace(/台/g, '臺').replace(/\s/g, '');
+
+// ===== 地圖 =====
+const map = L.map('map').setView([25.04, 121.51], 12);
+L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { maxZoom: 19, attribution: '© 國土測繪中心' }).addTo(map);
+const stopLayer = L.layerGroup().addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+const truckLayer = L.layerGroup().addTo(map);
+let meMarker = null;
+const TRUCK_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="#141414"><path d="M2 6h11v9H2zM13 9h4l3 3v3h-7zM6 18.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm12 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0z"/></svg>';
+
+// ===== 狀態 =====
+let INDEX = null;           // data/index.json
+let day = new Date().getDay();
+const raw = new Map();      // 已載入的路線（全部星期）
+const loaded = new Set();   // 已載入的行政區檔案
+const pending = {};
+let lines = new Map();      // 所選星期有收運的路線
+let trucks = [];
+let me = null;
+let view = { mode: 'home' };
+let mineKey = null;
+let busy = 0;
+const proxyIdx = {};
+
+// ===== 路線資料（同網站靜態檔，很快） =====
+async function loadIndex() {
+  const r = await fetch('data/index.json', { cache: 'no-cache' });
+  if (!r.ok) throw new Error('找不到 data/index.json（資料尚未產生）');
+  INDEX = await r.json();
+}
+function loadDistrict(x) {
+  if (loaded.has(x.file)) return Promise.resolve();
+  if (!pending[x.file]) pending[x.file] = (async () => {
+    const r = await fetch(encodeURI('data/' + x.file));
+    if (!r.ok) throw new Error(`${x.c}${x.d} HTTP ${r.status}`);
+    const j = await r.json();
+    for (const ln of j.lines) {
+      if (raw.has(ln.id)) continue;   // 跨區路線只收一次
+      raw.set(ln.id, {
+        id: ln.id, name: ln.n, city: ln.c,
+        stops: ln.s.map(a => ({ l: ln.id, ln: ln.n, c: ln.c, k: a[0], n: a[1], lat: a[2], lng: a[3], t: a[4], d: a[5], g: a[6], r: a[7], m: a[8], ds: a[9], min: toMin(a[4]) }))
+      });
+    }
+    loaded.add(x.file);
+  })().catch(e => { delete pending[x.file]; throw e; });
+  return pending[x.file];
+}
+// 找出位置所在（或附近 600 公尺內）的行政區；用實際清運點範圍判斷
+function districtsAt(lat, lng) {
+  if (!INDEX) return [];
+  const pad = 0.006;
+  const inBox = INDEX.districts.filter(x => lat >= x.box[0] - pad && lat <= x.box[2] + pad && lng >= x.box[1] - pad && lng <= x.box[3] + pad);
+  if (inBox.length) return inBox;
+  return INDEX.districts.map(x => ({ x, m: dist(lat, lng, (x.box[0] + x.box[2]) / 2, (x.box[1] + x.box[3]) / 2) })).sort((a, b) => a.m - b.m).slice(0, 1).map(o => o.x);
+}
+async function ensure(list) {
+  busy++;
+  const errs = [];
+  await Promise.all(list.map(x => loadDistrict(x).catch(e => errs.push(e.message))));
+  busy--;
+  buildLines();
+  if (errs.length) setStatus('部分路線讀取失敗：' + errs.join('、'));
+}
+let ROADS = null;
+async function loadRoads() {
+  if (ROADS) return ROADS;
+  try { const r = await fetch('data/roads.json'); ROADS = r.ok ? await r.json() : {}; } catch (e) { ROADS = {}; }
+  return ROADS;
+}
+function buildLines() {
+  lines = new Map();
+  for (const ln of raw.values()) {
+    const st = ln.stops.filter(s => s.d[day] === '1');
+    if (st.length) lines.set(ln.id, { ...ln, stops: st });
+  }
+}
+
+// ===== 即時位置（新北市） =====
+async function getJSON(url) {
+  const host = new URL(url).host;
+  let lastErr;
+  for (let i = proxyIdx[host] || 0; i < PROXIES.length; i++) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
+    try {
+      const r = await fetch(PROXIES[i].f(url), { cache: 'no-store', signal: ac.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      proxyIdx[host] = i;
+      return j;
+    } catch (e) {
+      lastErr = new Error(`${PROXIES[i].n}${e.name === 'AbortError' ? '逾時' : '失敗'}`);
+    } finally { clearTimeout(timer); }
+  }
+  throw lastErr || new Error('連線失敗');
+}
+async function loadTrucks() {
+  const ntDs = new Set([...raw.values()].filter(l => l.city === '新北市').flatMap(l => l.stops.map(s => s.ds)));
+  let err = null;
+  if (ntDs.size && isToday()) {
+    try {
+      // 全新北出勤車一次抓，再篩出相關行政區
+      let all = [], size = 1000;
+      for (let page = 0; page < 10; page++) {
+        const a = await getJSON(`${NT_CAR}?page=${page}&size=${size}`);
+        if (!Array.isArray(a)) throw new Error('格式不符');
+        all = all.concat(a);
+        if (page === 0 && a.length < size && [100, 200, 250, 500].includes(a.length)) { size = a.length; continue; }
+        if (a.length < size) break;
+      }
+      trucks = all.filter(r => ntDs.has(r.cityname) || raw.has(String(r.lineid)))
+        .map(r => ({ line: String(r.lineid), car: r.car, time: r.time, loc: r.location, lat: +r.latitude, lng: +r.longitude, ds: r.cityname }))
+        .filter(t => t.lat && t.lng);
+    } catch (e) { err = e; }
+  } else trucks = [];
+  const via = PROXIES[proxyIdx['data.ntpc.gov.tw'] || 0];
+  if (raw.size) setStatus((err ? `即時位置暫時取不到（${err.message}）· ` : '') +
+    (ntDs.size && isToday() ? `新北即時出勤 ${trucks.length} 台${via && via.n !== '直接連線' ? '（經' + via.n + '）' : ''} · ` : '') +
+    `更新於 ${hhmm(nowMin())}` + (isToday() ? '' : ` · 查看星期${DAYZH[day]}表定`));
+  drawTrucks();
+  render();
+}
+
+// ===== 進度推算 =====
+function truckMin(t) { const m = /(\d{1,2}):(\d{2}):?(\d{2})?$/.exec(t.time || ''); return m ? +m[1] * 60 + +m[2] + (+m[3] || 0) / 60 : nowMin(); }
+function truckAgeMin(t) { const d = new Date((t.time || '').replace(/\//g, '-').replace(' ', 'T')); return isNaN(d) ? 0 : (Date.now() - d) / 60000; }
+function progress(truck) {
+  const ln = lines.get(truck.line);
+  if (!ln || !ln.stops.length) return null;
+  const nm = truckMin(truck);
+  let best = 0, bestScore = Infinity;
+  ln.stops.forEach((s, i) => {
+    const score = dist(truck.lat, truck.lng, s.lat, s.lng) + (s.min != null ? Math.abs(s.min - nm) * 12 : 0);
+    if (score < bestScore) { bestScore = score; best = i; }
+  });
+  const cur = ln.stops[best];
+  return { ln, idx: best, delay: cur.min != null ? nm - cur.min : 0 };
+}
+function schedIdx(ln) {
+  if (!isToday()) return -1;
+  const n = nowMin(), st = ln.stops;
+  if (!st.length || st[0].min == null || n < st[0].min - 5 || n > st[st.length - 1].min + 10) return -1;
+  let i = 0; st.forEach((s, k) => { if (s.min != null && s.min <= n) i = k; });
+  return i;
+}
+function etaFor(lineId, rank) {
+  const ln = lines.get(lineId);
+  if (!ln) return { kind: 'none', text: '今日未收運' };
+  const j = ln.stops.findIndex(s => s.k === rank);
+  const stop = ln.stops[j];
+  if (!isToday()) return { kind: 'none', text: `表定 ${stop.t}` };
+  const live = trucks.filter(t => t.line === lineId).map(t => ({ t, p: progress(t) })).filter(x => x.p);
+  if (live.length) {
+    const ahead = live.filter(x => x.p.idx <= j).sort((a, b) => b.p.idx - a.p.idx)[0];
+    if (ahead) {
+      const cur = ln.stops[ahead.p.idx];
+      let mins = (stop.min != null && cur.min != null) ? stop.min - cur.min : null;
+      if (ahead.p.idx === j) mins = 0;
+      if (mins != null) mins = Math.max(0, mins - (nowMin() - truckMin(ahead.t)));
+      return { kind: mins <= 5 ? 'soon' : 'live', text: mins === 0 ? '即將抵達' : `約 ${Math.round(mins)} 分`, at: hhmm(nowMin() + (mins || 0)) + ' 前後' };
+    }
+    return { kind: 'gone', text: '已經過' };
+  }
+  if (stop.min == null) return { kind: 'none', text: '無表定時間' };
+  const left = stop.min - nowMin();
+  if (left < -15) return { kind: 'gone', text: '表定已過' };
+  const why = ln.city === '臺北市' ? '依表定' : '依表定（車未回傳）';
+  if (left <= 0) return { kind: 'sched', text: '表定已到', at: why };
+  return { kind: 'sched', text: left < 120 ? `約 ${Math.round(left)} 分` : `表定 ${stop.t}`, at: left < 120 ? `${stop.t} ${why}` : why };
+}
+
+// ===== 畫面 =====
+function drawTrucks() {
+  truckLayer.clearLayers();
+  for (const t of trucks) {
+    const old = truckAgeMin(t) > 10;
+    const on = view.mode === 'route' && view.truck && view.truck.car === t.car;
+    const icon = L.divIcon({ className: 'truck' + (on ? ' on' : '') + (old ? ' old' : ''), html: `<div>${TRUCK_SVG}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] });
+    const ln = lines.get(t.line);
+    L.marker([t.lat, t.lng], { icon, zIndexOffset: on ? 1000 : 500, title: t.car })
+      .bindTooltip(`${esc(t.ds)} ${esc(ln ? ln.name : '路線 ' + t.line)}<br>${esc(t.car)}${old ? '（訊號延遲）' : ''}`)
+      .on('click', () => showRoute(t.line, t)).addTo(truckLayer);
+  }
+}
+
+function render() {
+  const P = $('#panel');
+  if (view.mode === 'route') return renderRoute(P);
+  if (view.mode === 'near') return renderNear(P);
+  if (view.mode === 'pick') return renderPick(P);
+  const upd = INDEX ? new Date(INDEX.updated).toLocaleString('zh-TW', { hour12: false }) : '';
+  P.innerHTML = `<h2>先告訴我你在哪裡</h2>
+    <p class="hint">輸入地址、按「使用目前位置」，或直接點地圖，就會列出附近 ${NEAR_M} 公尺內的清運點與垃圾車還要多久到。查過的地址會存成上方的常用位置。</p>
+    <p class="hint"><b>新北市</b>：有即時 GPS，到站時間依車輛目前位置推算，點地圖上的垃圾車可看整條路線。<br><b>臺北市</b>：環保局目前只開放表定路線，沒有即時位置，到站時間依表定時刻顯示。</p>
+    <p class="note">資料來源：新北市政府環境保護局、臺北市政府環境保護局開放資料。${upd ? `路線資料更新於 ${esc(upd)}。` : ''}新北車輛位置約每 2 分鐘更新；所有到站時間皆為推估，僅供參考。</p>`;
+}
+
+function renderPick(P) {
+  P.innerHTML = `<button class="back" id="bk">← 返回</button><h2>符合「${esc(view.q)}」的地點</h2>
+    <p class="hint">共 ${view.hits.length} 個，選一個最接近你的。</p>` +
+    view.hits.map((s, i) => `<button class="card" data-p="${i}"><b>${esc(s.n)}</b><div class="meta"><span class="city">${esc(s.c.slice(0, 2))}</span>${esc(s.ds)} · ${esc(s.ln)}</div></button>`).join('');
+  $('#bk').onclick = () => { view = { mode: me ? 'near' : 'home' }; render(); };
+  const pick = s => { savePlace(s.n, s.lat, s.lng); setMe(s.lat, s.lng, s.n); };
+  P.querySelectorAll('[data-p]').forEach(b => b.onclick = () => pick(view.hits[+b.dataset.p]));
+  stopLayer.clearLayers();
+  view.hits.forEach(s => L.circleMarker([s.lat, s.lng], { radius: 7, color: '#141414', weight: 2, fillColor: '#ffcc00', fillOpacity: 1 })
+    .bindTooltip(esc(s.n)).on('click', () => pick(s)).addTo(stopLayer));
+  map.fitBounds(L.latLngBounds(view.hits.map(s => [s.lat, s.lng])).pad(0.2));
+}
+
+function nearbyStops() {
+  if (!me) return [];
+  const out = [];
+  for (const ln of lines.values()) for (const s of ln.stops) {
+    const d = dist(me.lat, me.lng, s.lat, s.lng);
+    if (d <= NEAR_M) out.push({ s, d });
+  }
+  out.sort((a, b) => a.d - b.d);
+  const cnt = {};
+  return out.filter(x => (cnt[x.s.l] = (cnt[x.s.l] || 0) + 1) <= 2).slice(0, 24);
+}
+
+function renderNear(P) {
+  const list = nearbyStops();
+  stopLayer.clearLayers();
+  list.forEach(({ s }) => {
+    const key = s.l + '#' + s.k;
+    L.circleMarker([s.lat, s.lng], { radius: key === mineKey ? 10 : 7, color: '#141414', weight: 2, fillColor: key === mineKey ? '#e8430c' : '#ffcc00', fillOpacity: 1 })
+      .bindTooltip(`${esc(s.n)}<br>${esc(s.ln)} · ${esc(s.t)}`)
+      .on('click', () => { mineKey = key; showRoute(s.l); }).addTo(stopLayer);
+  });
+  const cards = list.map(({ s, d }) => {
+    const e = etaFor(s.l, s.k); const key = s.l + '#' + s.k;
+    const types = s.c === '新北市' ? [s.g[day] === '1' ? '垃圾' : '', s.r[day] === '1' ? '回收' : ''].filter(Boolean).join('、') : '';
+    return `<button class="card${key === mineKey ? ' sel' : ''}" data-key="${esc(key)}">
+      <div class="top"><b>${esc(s.n)}</b><span class="eta ${e.kind}">${esc(e.text)}${e.at ? `<small><br>${esc(e.at)}</small>` : ''}</span></div>
+      <div class="meta"><span class="city">${esc(s.c.slice(0, 2))}</span>${esc(s.ln)} · 表定 ${esc(s.t)} · ${Math.round(d)} 公尺${types ? ' · ' + types : ''}</div>
+      ${s.m ? `<div class="meta">${esc(s.m)}</div>` : ''}</button>`;
+  }).join('');
+  const saved = findSaved(me.lat, me.lng);
+  const box = saved ? '' : `<form class="savebox" id="sv"><input id="svn" value="${esc(me.label === '目前位置' || me.label === '選定位置' ? '' : me.label)}" placeholder="幫這個位置取名，例如：家、公司" aria-label="位置名稱"><button>存成常用</button></form>`;
+  const empty = busy ? '讀取路線中…' : `${NEAR_M} 公尺內星期${DAYZH[day]}沒有清運點。` + (isToday() && [0, 3].includes(day) ? '雙北週日、週三停收，可在上方切換星期查看表定路線。' : '');
+  P.innerHTML = `<h2>附近的清運點${saved ? ` <span class="tag">${esc(saved.name)}</span>` : ''}</h2>${box}
+    <p class="hint">${list.length ? `星期${DAYZH[day]}，${NEAR_M} 公尺內共 ${list.length} 個點，依距離排序。點選可看整條路線。` : empty}</p>${cards}`;
+  P.querySelectorAll('[data-key]').forEach(b => b.onclick = () => { mineKey = b.dataset.key; showRoute(mineKey.slice(0, mineKey.lastIndexOf('#'))); });
+  const sv = $('#sv');
+  if (sv) sv.onsubmit = e => { e.preventDefault(); savePlace($('#svn').value, me.lat, me.lng); me.label = $('#svn').value.trim() || me.label; render(); setStatus('已存成常用位置'); };
+}
+
+function showRoute(lineId, truck) {
+  if (!truck) truck = trucks.find(t => t.line === lineId) || null;
+  view = { mode: 'route', line: lineId, truck, back: me ? 'near' : 'home' };
+  drawTrucks(); render();
+  const ln = lines.get(lineId);
+  if (ln && ln.stops.length) map.fitBounds(L.latLngBounds(ln.stops.map(s => [s.lat, s.lng])).pad(0.1));
+}
+
+function renderRoute(P) {
+  const ln = lines.get(view.line);
+  routeLayer.clearLayers(); stopLayer.clearLayers();
+  if (!ln) {
+    P.innerHTML = `<button class="back" id="bk">← 返回</button><h2>這條路線</h2><p class="hint">星期${DAYZH[day]}沒有這條路線的表定資料。</p>`;
+    $('#bk').onclick = goBack; return;
+  }
+  let truck = view.truck && trucks.find(t => t.car === view.truck.car);
+  if (!truck) truck = trucks.find(t => t.line === ln.id) || null;
+  view.truck = truck;
+  const p = truck && isToday() ? progress(truck) : null;
+  const sched = !p;
+  const cur = p ? p.idx : schedIdx(ln);
+  const lag = truck ? nowMin() - truckMin(truck) : 0;
+  const curMin = cur >= 0 ? ln.stops[cur].min : null;
+
+  const pts = ln.stops.map(s => [s.lat, s.lng]);
+  if (cur >= 0) {
+    L.polyline(pts.slice(0, cur + 1), { color: '#9a9a9a', weight: 5, dashArray: '6 8' }).addTo(routeLayer);
+    L.polyline(pts.slice(cur), { color: '#141414', weight: 6 }).addTo(routeLayer);
+  } else L.polyline(pts, { color: '#141414', weight: 5 }).addTo(routeLayer);
+  ln.stops.forEach((s, i) => {
+    const key = s.l + '#' + s.k, passed = cur >= 0 && i < cur;
+    L.circleMarker([s.lat, s.lng], { radius: key === mineKey ? 9 : (i === cur && sched ? 8 : 5), color: passed ? '#9a9a9a' : '#141414', weight: 2, fillColor: key === mineKey ? '#e8430c' : passed ? '#d0d0d0' : '#ffcc00', fillOpacity: 1 })
+      .bindTooltip(`${s.k}. ${esc(s.n)}<br>表定 ${esc(s.t)}`).on('click', () => { mineKey = key; render(); }).addTo(routeLayer);
+  });
+
+  const delayTxt = p ? (Math.abs(p.delay) < 3 ? '準時' : p.delay > 0 ? `晚 ${Math.round(p.delay)} 分` : `早 ${Math.round(-p.delay)} 分`) : (cur >= 0 ? '依表定' : '—');
+  const items = ln.stops.map((s, i) => {
+    const key = s.l + '#' + s.k;
+    let cls = '', right = `<b>${esc(s.t)}</b>`;
+    if (cur >= 0) {
+      if (i < cur) { cls = 'p'; right = `${esc(s.t)}<br>${sched ? '表定已過' : '已經過'}`; }
+      else if (i === cur) { cls = 'c' + (sched ? ' s' : ''); right = sched ? `<b>表定應在這附近</b><br>${esc(s.t)}` : `<b>車在這附近</b><br>表定 ${esc(s.t)}`; }
+      else {
+        const m = (s.min != null && curMin != null) ? Math.max(0, sched ? s.min - nowMin() : s.min - curMin - lag) : null;
+        right = m != null ? `<b>${Math.round(m)} 分</b><br>約 ${hhmm(nowMin() + m)}` : `<b>${esc(s.t)}</b>`;
+      }
+    }
+    return `<li class="${cls}${key === mineKey ? ' mine' : ''}" id="s-${s.k}"><span class="n">${s.k}. ${esc(s.n)}${key === mineKey ? '<span class="tag">你的站</span>' : ''}</span><span class="t">${right}</span></li>`;
+  }).join('');
+
+  const head = truck
+    ? `車號 ${esc(truck.car)} · 位置回傳 ${esc((truck.time || '').slice(11, 16))}${truckAgeMin(truck) > 10 ? '（訊號延遲）' : ''}`
+    : ln.city === '臺北市' ? '臺北市未開放即時位置，進度依表定時刻推估。'
+    : isToday() ? '這條路線目前沒有車輛回傳位置，進度依表定時刻推估。' : `星期${DAYZH[day]}表定時刻。`;
+  P.innerHTML = `<button class="back" id="bk">← 返回</button>
+    <h2><span class="city">${esc(ln.city.slice(0, 2))}</span>${esc(ln.name)}</h2>
+    <p class="hint">${head}</p>
+    <div class="sum"><div>${sched ? '表定已過' : '已經過'}<b>${cur >= 0 ? cur : 0} 站</b></div><div>即將經過<b>${cur >= 0 ? ln.stops.length - cur - 1 : ln.stops.length} 站</b></div><div>${p ? '與表定相比' : '進度'}<b>${delayTxt}</b></div></div>
+    <ol class="route">${items}</ol>`;
+  $('#bk').onclick = goBack;
+  const mk = mineKey && mineKey.startsWith(ln.id + '#') ? mineKey.slice(mineKey.lastIndexOf('#') + 1) : (cur >= 0 ? ln.stops[cur].k : '');
+  const target = document.getElementById('s-' + mk);
+  // 只捲動右側清單，不讓整頁往下捲（避免上方搜尋列被捲走）
+  if (target) P.scrollTop = target.offsetTop - P.clientHeight / 2;
+}
+
+function goBack() {
+  routeLayer.clearLayers();
+  view = { mode: view.back || 'home' };
+  drawTrucks(); render();
+  if (me) map.setView([me.lat, me.lng], 16);
+}
+
+async function setMe(lat, lng, label) {
+  me = { lat, lng, label };
+  if (meMarker) map.removeLayer(meMarker);
+  meMarker = L.marker([lat, lng], { icon: L.divIcon({ className: 'me', html: '<div></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), zIndexOffset: 2000 })
+    .bindTooltip(esc(label || '你的位置')).addTo(map);
+  map.setView([lat, lng], 16);
+  mineKey = null;
+  routeLayer.clearLayers();
+  view = { mode: 'near' };
+  drawSaved();
+  const p = ensure(districtsAt(lat, lng));
+  render();
+  await p;
+  render();
+  await loadTrucks();
+}
+
+// ===== 常用位置 =====
+const SKEY = 'bq-saved-places';
+const loadSaved = () => { try { return JSON.parse(localStorage.getItem(SKEY)) || []; } catch (e) { return []; } };
+const storeSaved = a => { try { localStorage.setItem(SKEY, JSON.stringify(a.slice(0, 12))); } catch (e) {} };
+const findSaved = (lat, lng) => loadSaved().find(p => dist(p.lat, p.lng, lat, lng) < 30);
+function savePlace(name, lat, lng) {
+  name = name.trim() || '未命名位置';
+  const a = loadSaved().filter(p => p.name !== name && dist(p.lat, p.lng, lat, lng) >= 30);
+  a.unshift({ name, lat, lng });
+  storeSaved(a); drawSaved();
+}
+function useSaved(i) {
+  const a = loadSaved(); const p = a.splice(i, 1)[0]; if (!p) return;
+  a.unshift(p); storeSaved(a);
+  setMe(p.lat, p.lng, p.name);
+}
+function drawSaved() {
+  const a = loadSaved();
+  $('#saved').innerHTML = a.map((p, i) => {
+    const on = me && dist(me.lat, me.lng, p.lat, p.lng) < 30;
+    return `<span class="chip${on ? ' on' : ''}"><button type="button" class="go" data-i="${i}" title="${esc(p.name)}">${esc(p.name)}</button><button type="button" class="del" data-d="${i}" aria-label="刪除 ${esc(p.name)}">×</button></span>`;
+  }).join('');
+  $('#saved').querySelectorAll('[data-i]').forEach(b => b.onclick = () => useSaved(+b.dataset.i));
+  $('#saved').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { const a = loadSaved(); a.splice(+b.dataset.d, 1); storeSaved(a); drawSaved(); });
+}
+
+// ===== 地址搜尋 =====
+// 有門牌號碼：找到相同的清運點就直接用，否則交給 OpenStreetMap
+// 只有路名：列出所有符合的清運點讓你挑
+async function search(q) {
+  q = q.trim(); if (!q || !INDEX) return;
+  const nq = norm(q);
+  const named = INDEX.districts.filter(x => nq.includes(x.d) && (!/北市/.test(nq) || nq.includes(x.c)));
+  if (named.length) await ensure(named.slice(0, 3));
+  else {
+    // 沒寫行政區：用路名索引找出有這條路的區，先讀進來
+    const roads = await loadRoads();
+    const c0 = nq.replace(/^(臺北市|新北市)/, '');
+    const ids = new Set();
+    for (const [road, ds] of Object.entries(roads)) if (c0.startsWith(road) || (c0.length >= 3 && road.startsWith(c0))) ds.forEach(d => ids.add(d));
+    const want = INDEX.districts.filter(x => ids.has(x.c + x.d));
+    if (want.length && want.length <= 8) { setStatus('讀取符合路名的行政區…'); await ensure(want); }
+  }
+  const core = nq.replace(/^(臺北市|新北市)/, '').replace(/^..區/, '');
+  const hasNo = /\d+號/.test(core);
+  if (core.length >= 3) {
+    const seen = new Set(), hits = [];
+    for (const ln of raw.values()) for (const s of ln.stops) {
+      if (named.length && !named.some(x => x.d === s.ds)) continue;
+      if (!norm(s.n).includes(core)) continue;
+      const k = norm(s.n) + '|' + s.ds;
+      if (seen.has(k)) continue;
+      seen.add(k); hits.push(s);
+    }
+    if (hits.length === 1 || (hasNo && hits.length)) {
+      const s = hits[0];
+      savePlace(q, s.lat, s.lng); setMe(s.lat, s.lng, q); setStatus(`找到清運點「${s.n}」`);
+      return;
+    }
+    if (hits.length > 1) {
+      const c = me || map.getCenter();
+      hits.sort((a, b) => dist(c.lat, c.lng, a.lat, a.lng) - dist(c.lat, c.lng, b.lat, b.lng));
+      view = { mode: 'pick', q, hits: hits.slice(0, 30) };
+      setStatus(`「${q}」有 ${hits.length} 個清運點符合`);
+      render();
+      return;
+    }
+  }
+  setStatus('查詢地址中…');
+  const tries = [q, q.replace(/\d+(之\d+)?號.*$/, '').replace(/\d+弄.*$/, '').replace(/\d+巷.*$/, '')].filter((v, i, a) => v && a.indexOf(v) === i);
+  for (const t of tries) {
+    try {
+      const u = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=tw&accept-language=zh-TW&viewbox=121.28,25.31,121.99,24.67&bounded=1&q=' + encodeURIComponent(t);
+      const j = await (await fetch(u)).json();
+      if (j.length) {
+        savePlace(q, +j[0].lat, +j[0].lon);
+        setMe(+j[0].lat, +j[0].lon, q);
+        setStatus(t === q ? `已定位：${q}` : `找不到門牌，已定位到「${t}」附近`);
+        return;
+      }
+    } catch (e) {}
+  }
+  setStatus('找不到這個地址。試試加上行政區（例如「板橋區文化路一段」），或直接點地圖選位置。');
+}
+
+// ===== 事件 =====
+$('#q').placeholder = '輸入地址，例如：板橋區文化路一段、大安區復興南路';
+$('#day').innerHTML = DAYZH.map((d, i) => `<option value="${i}">星期${d}${i === new Date().getDay() ? '（今天）' : ''}</option>`).join('');
+$('#day').value = day;
+$('#day').onchange = e => { day = +e.target.value; buildLines(); drawTrucks(); render(); loadTrucks(); };
+$('#f').onsubmit = e => { e.preventDefault(); search($('#q').value); };
+$('#geo').onclick = () => {
+  if (!navigator.geolocation) return setStatus('這個瀏覽器不支援定位');
+  setStatus('取得位置中…');
+  navigator.geolocation.getCurrentPosition(
+    p => setMe(p.coords.latitude, p.coords.longitude, '目前位置'),
+    err => setStatus('無法取得位置：' + (err.code === 1 ? '請允許瀏覽器存取定位' : err.message)),
+    { enableHighAccuracy: true, timeout: 10000 });
+};
+map.on('click', e => { if (view.mode === 'near' || view.mode === 'home') setMe(e.latlng.lat, e.latlng.lng, '選定位置'); });
+
+(async () => {
+  drawSaved();
+  try { await loadIndex(); }
+  catch (e) {
+    setStatus(e.message);
+    $('#panel').innerHTML = `<h2>路線資料還沒準備好</h2><p class="hint">${esc(e.message)}。請到 GitHub 的 Actions 頁面執行「更新垃圾車路線資料」。</p>`;
+    return;
+  }
+  // 清掉舊版存在瀏覽器裡的大量路線快取
+  try { Object.keys(localStorage).filter(k => k.startsWith('gs-') || k.startsWith('bq-stops-')).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+  const last = loadSaved()[0];
+  if (last) setMe(last.lat, last.lng, last.name); else { render(); setStatus('輸入地址或定位後開始查詢'); }
+  setInterval(() => { if (raw.size) loadTrucks(); }, REFRESH_S * 1000);
+  setInterval(() => { if (view.mode === 'near' || view.mode === 'route') render(); }, 30000);
+})();
+
+}
+</script>
+</body>
+</html>
