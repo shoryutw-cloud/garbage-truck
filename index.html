@@ -37,7 +37,9 @@ header h1 small{font-size:14px;font-weight:500;margin-left:8px}
 .chip .go{padding:0 4px 0 14px;max-width:14em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chip .del{padding:0 12px 0 6px;font-size:18px;line-height:1;opacity:.6}
 .savebox{display:flex;gap:8px;margin:0 0 14px}
-.savebox input{flex:1;height:44px;border:2px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);color:var(--ink)}
+.savebox input,#wkv{flex:1;height:44px;border:2px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);color:var(--ink)}
+.card select{height:40px;font-size:16px;border-radius:8px;border:2px solid var(--line);background:var(--bg);color:var(--ink);padding:0 6px}
+.card input[type=checkbox]{width:20px;height:20px;vertical-align:-4px}
 .savebox button{height:44px;border:0;border-radius:10px;padding:0 16px;background:var(--acc);color:var(--acc-ink);font-weight:700;cursor:pointer}
 </style>
 <header>
@@ -110,10 +112,11 @@ ol.route li.c .t b{color:var(--hot)}
 // ===== 設定 =====
 // 路線：讀同一個網站的 data/（GitHub Actions 每天更新）；即時位置：新北市環保局 API
 const NT_CAR = 'https://data.ntpc.gov.tw/api/datasets/28ab4122-60e1-4065-98e5-abccb69aaca6/json';
-// 若有自架 Cloudflare Worker 代理（見 worker/worker.js），填在這裡會優先使用，例如 'https://xxx.workers.dev/?url='
-const MY_PROXY = '';
+// Cloudflare Worker 網址（部署後填入，例如 'https://garbage-truck.你的帳號.workers.dev'）
+// 填了之後：即時位置改走自己的代理，並開啟 LINE 到站提醒
+const WORKER = '';
 const PROXIES = [
-  ...(MY_PROXY ? [{ n: '自架代理', f: u => MY_PROXY + encodeURIComponent(u) }] : []),
+  ...(WORKER ? [{ n: '自架代理', f: u => WORKER + '/?url=' + encodeURIComponent(u) }] : []),
   { n: '直接連線', f: u => u },
   { n: '代理 allorigins', f: u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u) },
   { n: '代理 codetabs', f: u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u) }
@@ -326,10 +329,12 @@ function render() {
   if (view.mode === 'route') return renderRoute(P);
   if (view.mode === 'near') return renderNear(P);
   if (view.mode === 'pick') return renderPick(P);
+  setTimeout(bindWatchList);
   const upd = INDEX ? new Date(INDEX.updated).toLocaleString('zh-TW', { hour12: false }) : '';
   P.innerHTML = `<h2>先告訴我你在哪裡</h2>
     <p class="hint">輸入地址、按「使用目前位置」，或直接點地圖，就會列出附近 ${NEAR_M} 公尺內的清運點與垃圾車還要多久到。查過的地址會存成上方的常用位置。</p>
     <p class="hint"><b>新北市</b>：有即時 GPS，到站時間依車輛目前位置推算，點地圖上的垃圾車可看整條路線。<br><b>臺北市</b>：環保局目前只開放表定路線，沒有即時位置，到站時間依表定時刻顯示。</p>
+    ${watchListHtml()}
     <p class="note">資料來源：新北市政府環境保護局、臺北市政府環境保護局開放資料。${upd ? `路線資料更新於 ${esc(upd)}。` : ''}新北車輛位置約每 2 分鐘更新；所有到站時間皆為推估，僅供參考。</p>`;
 }
 
@@ -379,7 +384,8 @@ function renderNear(P) {
   const box = saved ? '' : `<form class="savebox" id="sv"><input id="svn" value="${esc(me.label === '目前位置' || me.label === '選定位置' ? '' : me.label)}" placeholder="幫這個位置取名，例如：家、公司" aria-label="位置名稱"><button>存成常用</button></form>`;
   const empty = busy ? '讀取路線中…' : `${NEAR_M} 公尺內星期${DAYZH[day]}沒有清運點。` + (isToday() && [0, 3].includes(day) ? '雙北週日、週三停收，可在上方切換星期查看表定路線。' : '');
   P.innerHTML = `<h2>附近的清運點${saved ? ` <span class="tag">${esc(saved.name)}</span>` : ''}</h2>${box}
-    <p class="hint">${list.length ? `星期${DAYZH[day]}，${NEAR_M} 公尺內共 ${list.length} 個點，依距離排序。點選可看整條路線。` : empty}</p>${cards}`;
+    <p class="hint">${list.length ? `星期${DAYZH[day]}，${NEAR_M} 公尺內共 ${list.length} 個點，依距離排序。點選可看整條路線${WORKER ? '，並設定 LINE 到站提醒' : ''}。` : empty}</p>${cards}${watchListHtml()}`;
+  bindWatchList();
   P.querySelectorAll('[data-key]').forEach(b => b.onclick = () => { mineKey = b.dataset.key; showRoute(mineKey.slice(0, mineKey.lastIndexOf('#'))); });
   const sv = $('#sv');
   if (sv) sv.onsubmit = e => { e.preventDefault(); savePlace($('#svn').value, me.lat, me.lng); me.label = $('#svn').value.trim() || me.label; render(); setStatus('已存成常用位置'); };
@@ -420,6 +426,7 @@ function renderRoute(P) {
       .bindTooltip(`${s.k}. ${esc(s.n)}<br>表定 ${esc(s.t)}`).on('click', () => { mineKey = key; render(); }).addTo(routeLayer);
   });
 
+  const mineStop = mineKey && mineKey.startsWith(ln.id + '#') ? ln.stops.find(s => s.l + '#' + s.k === mineKey) : null;
   const delayTxt = p ? (Math.abs(p.delay) < 3 ? '準時' : p.delay > 0 ? `晚 ${Math.round(p.delay)} 分` : `早 ${Math.round(-p.delay)} 分`) : (cur >= 0 ? '依表定' : '—');
   const items = ln.stops.map((s, i) => {
     const key = s.l + '#' + s.k;
@@ -443,8 +450,10 @@ function renderRoute(P) {
     <h2><span class="city">${esc(ln.city.slice(0, 2))}</span>${esc(ln.name)}</h2>
     <p class="hint">${head}</p>
     <div class="sum"><div>${sched ? '表定已過' : '已經過'}<b>${cur >= 0 ? cur : 0} 站</b></div><div>即將經過<b>${cur >= 0 ? ln.stops.length - cur - 1 : ln.stops.length} 站</b></div><div>${p ? '與表定相比' : '進度'}<b>${delayTxt}</b></div></div>
+    ${mineStop ? watchBox(mineStop) : (WORKER ? '<p class="hint">點清單或地圖上你要倒垃圾的那一站，就可以設定 LINE 到站提醒。</p>' : '')}
     <ol class="route">${items}</ol>`;
   $('#bk').onclick = goBack;
+  if (mineStop) bindWatchBox(mineStop);
   const mk = mineKey && mineKey.startsWith(ln.id + '#') ? mineKey.slice(mineKey.lastIndexOf('#') + 1) : (cur >= 0 ? ln.stops[cur].k : '');
   const target = document.getElementById('s-' + mk);
   // 只捲動右側清單，不讓整頁往下捲（避免上方搜尋列被捲走）
@@ -473,6 +482,88 @@ async function setMe(lat, lng, label) {
   await p;
   render();
   await loadTrucks();
+}
+
+// ===== LINE 到站提醒（由 Worker 每分鐘檢查並推播） =====
+const KKEY = 'gt-watch-key';
+let watchList = null;   // Worker 上目前的提醒
+const wKey = () => { try { return localStorage.getItem(KKEY) || ''; } catch (e) { return ''; } };
+async function wApi(method, path, body) {
+  const r = await fetch(WORKER + path, { method, headers: { 'Content-Type': 'application/json', 'X-Watch-Key': wKey() }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { try { localStorage.removeItem(KKEY); } catch (e) {} throw new Error('通行碼錯誤，請重新輸入'); }
+  if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+  return j;
+}
+async function refreshWatches() {
+  if (!WORKER || !wKey()) { watchList = null; return; }
+  try { watchList = await wApi('GET', '/watch'); } catch (e) { watchList = null; setStatus('讀取提醒失敗：' + e.message); }
+}
+// 找出所有經過這個點的路線（同一地點常有下午、晚上或不同收運日的路線）
+function linesThrough(stop) {
+  const out = [];
+  for (const ln of raw.values()) {
+    let best = null;
+    for (const s of ln.stops) { const d = dist(stop.lat, stop.lng, s.lat, s.lng); if (d <= 30 && (!best || d < best.d)) best = { s, d }; }
+    if (best) out.push({
+      id: ln.id, name: ln.name, city: ln.city, days: best.s.d, target: best.s.k,
+      stops: ln.stops.map(s => [s.k, s.lat, s.lng, s.min])
+    });
+  }
+  return out.slice(0, 8);
+}
+function watchBox(stop) {
+  if (!WORKER) return `<div class="card" style="cursor:default"><b>LINE 到站提醒</b><div class="meta">尚未設定提醒服務，設定方式見 GitHub 的 README。</div></div>`;
+  const id = stop.lat.toFixed(5) + ',' + stop.lng.toFixed(5);
+  const on = watchList && watchList[id];
+  if (!wKey()) return `<form class="card savebox" id="wk" style="cursor:default;display:block"><b>LINE 到站提醒</b><div class="meta" style="margin:4px 0 8px">第一次使用請輸入你設定的通行碼（WATCH_KEY），之後會記住。</div>
+    <div style="display:flex;gap:8px"><input id="wkv" type="password" placeholder="通行碼" aria-label="通行碼"><button>確定</button></div></form>`;
+  if (on) return `<div class="card sel" style="cursor:default"><b>已設定 LINE 提醒</b><div class="meta">${on.repeat ? '每個收運日' : '今天'}在垃圾車約 ${on.lead} 分鐘內到站時通知 · 監看 ${on.lines.length} 條路線</div>
+    <button type="button" class="back" id="wdel" data-id="${esc(id)}">取消提醒</button></div>`;
+  return `<form class="card" id="wadd" style="cursor:default;display:block"><b>LINE 到站提醒</b>
+    <div class="meta" style="margin:4px 0 8px">垃圾車快到「${esc(stop.n)}」時用 LINE 通知你，手機鎖著也收得到。</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <label>提前 <select id="wlead">${[5, 10, 15, 20].map(m => `<option value="${m}"${m === 10 ? ' selected' : ''}>${m}</option>`).join('')}</select> 分鐘</label>
+      <label><input type="checkbox" id="wrep" checked> 每個收運日都提醒</label>
+      <button class="back" style="padding:0 16px;background:var(--acc);color:var(--acc-ink);border-radius:10px">開啟提醒</button>
+    </div></form>`;
+}
+function bindWatchBox(stop) {
+  const wk = $('#wk');
+  if (wk) wk.onsubmit = async e => {
+    e.preventDefault();
+    try { localStorage.setItem(KKEY, $('#wkv').value.trim()); } catch (err) {}
+    await refreshWatches(); render();
+  };
+  const wa = $('#wadd');
+  if (wa) wa.onsubmit = async e => {
+    e.preventDefault();
+    const lines = linesThrough(stop);
+    if (!lines.length) return setStatus('找不到經過這一站的路線');
+    try {
+      await wApi('POST', '/watch', { id: stop.lat.toFixed(5) + ',' + stop.lng.toFixed(5), name: stop.n, lat: stop.lat, lng: stop.lng, lead: +$('#wlead').value, repeat: $('#wrep').checked, lines });
+      setStatus(`已開啟 LINE 提醒：${stop.n}（監看 ${lines.length} 條路線）`);
+      await refreshWatches(); render();
+    } catch (err) { setStatus('設定提醒失敗：' + err.message); render(); }
+  };
+  const wd = $('#wdel');
+  if (wd) wd.onclick = async () => {
+    try { await wApi('DELETE', '/watch?id=' + encodeURIComponent(wd.dataset.id)); setStatus('已取消提醒'); }
+    catch (err) { setStatus('取消失敗：' + err.message); }
+    await refreshWatches(); render();
+  };
+}
+function watchListHtml() {
+  if (!watchList || !Object.keys(watchList).length) return '';
+  return `<h2 style="margin-top:18px">我的 LINE 提醒</h2>` + Object.values(watchList).map(w =>
+    `<div class="card" style="cursor:default"><div class="top"><b>${esc(w.name)}</b><button type="button" class="back" data-wdel="${esc(w.id)}" style="padding:0">取消</button></div>
+     <div class="meta">${w.repeat ? '每個收運日' : '僅今天'} · 提前 ${w.lead} 分鐘 · ${w.lines.map(l => esc(l.name)).join('、')}</div></div>`).join('');
+}
+function bindWatchList() {
+  document.querySelectorAll('[data-wdel]').forEach(b => b.onclick = async () => {
+    try { await wApi('DELETE', '/watch?id=' + encodeURIComponent(b.dataset.wdel)); setStatus('已取消提醒'); } catch (err) { setStatus('取消失敗：' + err.message); }
+    await refreshWatches(); render();
+  });
 }
 
 // ===== 常用位置 =====
@@ -586,6 +677,7 @@ map.on('click', e => { if (view.mode === 'near' || view.mode === 'home') setMe(e
   }
   // 清掉舊版存在瀏覽器裡的大量路線快取
   try { Object.keys(localStorage).filter(k => k.startsWith('gs-') || k.startsWith('bq-stops-')).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+  refreshWatches().then(() => render());
   const last = loadSaved()[0];
   if (last) setMe(last.lat, last.lng, last.name); else { render(); setStatus('輸入地址或定位後開始查詢'); }
   setInterval(() => { if (raw.size) loadTrucks(); }, REFRESH_S * 1000);

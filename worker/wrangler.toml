@@ -1,0 +1,13 @@
+name = "garbage-truck"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# KV 的 id 由 GitHub Actions 自動建立並填入，不用手動改
+[[kv_namespaces]]
+binding = "KV"
+id = "__KV_ID__"
+
+# 每分鐘檢查一次提醒
+[triggers]
+crons = ["* * * * *"]
