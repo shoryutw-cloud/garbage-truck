@@ -130,12 +130,15 @@ async function main() {
   if (!index.districts.length) throw new Error('沒有任何可用資料');
   // 路名索引：路名 → 有這條路的行政區，讓網頁只打路名也知道要讀哪幾區
   const roads = {};
-  const ROAD = /^(.+?(?:路|街|大道|巷)(?:[一二三四五六七八九十]+段)?)/;
+  const ROAD = /^(.+?(?:路|街|大道|巷)(?:[0-9一二三四五六七八九十]+段)?)/;
   for (const x of index.districts) {
     const j = JSON.parse(await fs.readFile(path.join(OUT, x.file), 'utf8'));
     for (const ln of j.lines) for (const st of ln.s) {
       if (st[9] !== x.d) continue;
-      const name = st[1].replace(/^(臺北市|新北市)?(..區)?/, '').replace(/\s/g, '').replace(/台/g, '臺');
+      const CN = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+      const name = st[1].replace(/^(臺北市|新北市)?(..區)?/, '').replace(/\s/g, '').replace(/台/g, '臺')
+        .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+        .replace(/([一二三四五六七八九十])段/g, (_, c) => CN[c] + '段');
       const m = ROAD.exec(name);
       if (!m) continue;
       const key = m[1];

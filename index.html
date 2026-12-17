@@ -131,7 +131,11 @@ const hhmm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Ma
 const dist = (a, b, c, d) => { const R = 6371000, r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; };
 const setStatus = s => $('#status').textContent = s;
 const isToday = () => day === new Date().getDay();
-const norm = s => String(s || '').replace(/台/g, '臺').replace(/\s/g, '');
+const CN = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+// 統一寫法：台→臺、全形數字→半形、「一段」→「1段」，讓「文化路一段」也找得到「文化路1段」
+const norm = s => String(s || '').replace(/台/g, '臺').replace(/\s/g, '')
+  .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+  .replace(/([一二三四五六七八九十])段/g, (_, c) => CN[c] + '段');
 
 // ===== 地圖 =====
 const map = L.map('map').setView([25.04, 121.51], 12);
