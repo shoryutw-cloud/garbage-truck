@@ -1,17 +1,17 @@
 {
- "updated": "2026-12-26T22:52:14.869Z",
+ "updated": "2026-12-27T22:59:08.994Z",
  "sources": {
   "nt": {
    "ok": true,
    "stops": 26524,
    "lines": 647,
-   "updated": "2026-12-26T22:52:14.869Z"
+   "updated": "2026-12-27T22:59:08.994Z"
   },
   "tp": {
    "ok": true,
    "stops": 4011,
    "lines": 486,
-   "updated": "2026-12-26T22:52:14.869Z"
+   "updated": "2026-12-27T22:59:08.994Z"
   }
  },
  "districts": [
